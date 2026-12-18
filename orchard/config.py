@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -656,3 +657,116 @@ def add_repo_to_config(
     config.config_path.write_text(updated, encoding="utf-8")
 
     return load_config(config.config_path).repo_config(clean_name)
+
+
+def default_projects_dir(config: OrchardConfig) -> Path:
+    """Infer parent projects directory from existing repos, falling back to ~/projects."""
+    if config.defaults.repo and config.defaults.repo in config.repos:
+        return config.repos[config.defaults.repo].path.parent
+    if config.repos:
+        return next(iter(config.repos.values())).path.parent
+    return (Path.home() / "projects").resolve()
+
+
+def detect_default_base_ref(repo_path: Path) -> str:
+    for candidate in ("origin/main", "origin/master", "main", "master"):
+        proc = subprocess.run(
+            ["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", candidate],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if proc.returncode == 0:
+            return candidate
+    return "HEAD"
+
+
+def init_git_repository(repo_path: Path, *, name: str) -> None:
+    """Create *repo_path* (if needed), run `git init -b main`, and ensure at least one commit."""
+    repo_path.mkdir(parents=True, exist_ok=True)
+    if not (repo_path / ".git").exists():
+        proc = subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=repo_path,
+            text=True,
+            capture_output=True,
+        )
+        if proc.returncode != 0:
+            raise ValueError(f"git init failed: {proc.stderr.strip()}")
+    has_head = subprocess.run(
+        ["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", "HEAD"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if has_head.returncode != 0:
+        readme = repo_path / "README.md"
+        if not readme.exists():
+            readme.write_text(f"# {name}\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo_path), "add", "-A"], check=False, capture_output=True)
+        proc = subprocess.run(
+            ["git", "-C", str(repo_path), "commit", "--allow-empty", "-m", "Initial commit"],
+            text=True,
+            capture_output=True,
+        )
+        if proc.returncode != 0:
+            raise ValueError(f"Initial git commit failed: {proc.stderr.strip()}")
+
+
+def create_and_register_repo(
+    config: OrchardConfig,
+    name: str,
+    *,
+    path: Path | None = None,
+    base_ref: str | None = None,
+    env_local: Path | None = None,
+    protocol_prompt: Path | None = None,
+    github_visibility: str = "",  # "" | "private" | "public"
+    github_repo: str = "",
+    description: str = "",
+) -> tuple[RepoConfig, str]:
+    """Create, git-init, optionally publish to GitHub, and register a new repo in config."""
+    clean_name = name.strip().lower()
+    if not clean_name or not all(c.isalnum() or c in "-_" for c in clean_name):
+        raise ValueError(
+            f"Invalid repo name {name!r}; use lowercase letters, digits, hyphens, or underscores."
+        )
+    if clean_name in config.repos:
+        raise ValueError(f"Repo {clean_name!r} is already configured in {config.config_path}")
+
+    repo_path = (
+        path.expanduser().resolve()
+        if path is not None
+        else (default_projects_dir(config) / clean_name).resolve()
+    )
+    init_git_repository(repo_path, name=clean_name)
+
+    gh_note = ""
+    if github_visibility in ("private", "public"):
+        gh_cmd = [
+            "gh",
+            "repo",
+            "create",
+            github_repo.strip() or clean_name,
+            f"--{github_visibility}",
+            "--source",
+            str(repo_path),
+            "--remote",
+            "origin",
+            "--push",
+        ]
+        if description.strip():
+            gh_cmd.extend(["--description", description.strip()])
+        proc = subprocess.run(gh_cmd, text=True, capture_output=True)
+        if proc.returncode != 0:
+            raise ValueError(f"gh repo create failed: {proc.stderr.strip()}")
+        gh_note = proc.stdout.strip()
+
+    eff_base = base_ref or detect_default_base_ref(repo_path)
+    added = add_repo_to_config(
+        config,
+        clean_name,
+        repo_path,
+        base_ref=eff_base,
+        env_local=env_local,
+        protocol_prompt=protocol_prompt,
+    )
+    return added, gh_note

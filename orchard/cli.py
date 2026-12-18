@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import secrets
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -24,7 +23,14 @@ from orchard.agents import (
     tmux_session_exists,
 )
 from orchard.broker import STANDARD, URGENT, BrokerError, PoolBroker, run_command_in_pool
-from orchard.config import OrchardConfig, add_repo_to_config, load_config
+from orchard.config import (
+    OrchardConfig,
+    add_repo_to_config,
+    create_and_register_repo,
+    detect_default_base_ref,
+    init_git_repository,
+    load_config,
+)
 from orchard.contexts import (
     ContextError,
     create_context,
@@ -737,63 +743,6 @@ def _cmd_run(config: OrchardConfig, args: argparse.Namespace) -> int:
         return 1
 
 
-def _detect_default_base_ref(repo_path: Path) -> str:
-    for candidate in ("origin/main", "origin/master", "main", "master"):
-        proc = subprocess.run(
-            ["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", candidate],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        if proc.returncode == 0:
-            return candidate
-    return "HEAD"
-
-
-def _default_projects_dir(config: OrchardConfig) -> Path:
-    """Infer parent projects directory from existing repos, falling back to ~/projects."""
-    if config.defaults.repo and config.defaults.repo in config.repos:
-        return config.repos[config.defaults.repo].path.parent
-    if config.repos:
-        return next(iter(config.repos.values())).path.parent
-    return (Path.home() / "projects").resolve()
-
-
-def _init_git_repository(repo_path: Path, *, name: str) -> None:
-    """Create *repo_path* (if needed), run `git init -b main`, and ensure at least one commit."""
-    repo_path.mkdir(parents=True, exist_ok=True)
-    if not (repo_path / ".git").exists():
-        proc = subprocess.run(
-            ["git", "init", "-b", "main"],
-            cwd=repo_path,
-            text=True,
-            capture_output=True,
-        )
-        if proc.returncode != 0:
-            raise ValueError(f"git init failed: {proc.stderr.strip()}")
-    has_head = subprocess.run(
-        ["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", "HEAD"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    if has_head.returncode != 0:
-        readme = repo_path / "README.md"
-        if not readme.exists():
-            readme.write_text(f"# {name}\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(repo_path), "add", "-A"], check=False, capture_output=True)
-        commit_cmd = [
-            "git",
-            "-C",
-            str(repo_path),
-            "commit",
-            "--allow-empty",
-            "-m",
-            "Initial commit",
-        ]
-        proc = subprocess.run(commit_cmd, text=True, capture_output=True)
-        if proc.returncode != 0:
-            raise ValueError(f"Initial git commit failed: {proc.stderr.strip()}")
-
-
 def _cmd_repo(config: OrchardConfig, args: argparse.Namespace) -> int:
     sub = args.repo_cmd or "list"
     if sub == "list":
@@ -816,62 +765,28 @@ def _cmd_repo(config: OrchardConfig, args: argparse.Namespace) -> int:
         return 0
 
     if sub == "new":
-        clean_name = args.name.strip().lower()
-        if not clean_name or not all(c.isalnum() or c in "-_" for c in clean_name):
-            console.print(
-                f"[red]Invalid repo name {args.name!r}; "
-                "use lowercase letters, digits, hyphens, or underscores.[/]"
-            )
-            return 1
-        repo_path = (
-            Path(args.path).expanduser().resolve()
-            if args.path
-            else (_default_projects_dir(config) / clean_name).resolve()
-        )
+        gh_vis = ""
+        if args.public:
+            gh_vis = "public"
+        elif args.private or args.github is not None:
+            gh_vis = "private"
         try:
-            _init_git_repository(repo_path, name=clean_name)
-        except ValueError as exc:
-            console.print(f"[red]{exc}[/]")
-            return 1
-
-        if args.public or args.private or args.github:
-            vis = "--public" if args.public else "--private"
-            gh_cmd = [
-                "gh",
-                "repo",
-                "create",
-                args.github if isinstance(args.github, str) and args.github else clean_name,
-                vis,
-                "--source",
-                str(repo_path),
-                "--remote",
-                "origin",
-                "--push",
-            ]
-            if args.description:
-                gh_cmd.extend(["--description", args.description])
-            proc = subprocess.run(gh_cmd, text=True, capture_output=True)
-            if proc.returncode != 0:
-                console.print(f"[red]gh repo create failed: {proc.stderr.strip()}[/]")
-                return 1
-            if proc.stdout.strip():
-                console.print(f"[dim]{proc.stdout.strip()}[/]")
-
-        base_ref = args.base_ref or _detect_default_base_ref(repo_path)
-        env_local = Path(args.env_local).expanduser() if args.env_local else None
-        proto = Path(args.protocol).expanduser() if args.protocol else None
-        try:
-            added = add_repo_to_config(
+            added, gh_note = create_and_register_repo(
                 config,
-                clean_name,
-                repo_path,
-                base_ref=base_ref,
-                env_local=env_local,
-                protocol_prompt=proto,
+                args.name,
+                path=Path(args.path) if args.path else None,
+                base_ref=args.base_ref,
+                env_local=Path(args.env_local) if args.env_local else None,
+                protocol_prompt=Path(args.protocol) if args.protocol else None,
+                github_visibility=gh_vis,
+                github_repo=args.github or "",
+                description=args.description or "",
             )
         except ValueError as exc:
             console.print(f"[red]{exc}[/]")
             return 1
+        if gh_note:
+            console.print(f"[dim]{gh_note}[/]")
         console.print(
             f"[green]Created & registered repo [bold]{added.name}[/bold] -> "
             f"{added.path} ({added.base_ref})[/]"
@@ -882,11 +797,11 @@ def _cmd_repo(config: OrchardConfig, args: argparse.Namespace) -> int:
         repo_path = Path(args.path).expanduser().resolve()
         if getattr(args, "init", False):
             try:
-                _init_git_repository(repo_path, name=args.name)
+                init_git_repository(repo_path, name=args.name)
             except ValueError as exc:
                 console.print(f"[red]{exc}[/]")
                 return 1
-        base_ref = args.base_ref or _detect_default_base_ref(repo_path)
+        base_ref = args.base_ref or detect_default_base_ref(repo_path)
         env_local = Path(args.env_local).expanduser() if args.env_local else None
         proto = Path(args.protocol).expanduser() if args.protocol else None
         try:

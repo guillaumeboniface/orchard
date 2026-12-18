@@ -44,7 +44,13 @@ from orchard.agents import (
     tmux_session_exists,
 )
 from orchard.broker import Lease, PoolBroker
-from orchard.config import MonitorConfig, OrchardConfig
+from orchard.config import (
+    MonitorConfig,
+    OrchardConfig,
+    create_and_register_repo,
+    default_projects_dir,
+    load_config,
+)
 from orchard.hooks import run_hook
 from orchard.lifecycle import (
     archive_task,
@@ -1884,6 +1890,61 @@ def _release_lease_from_tui(console: Console, broker: PoolBroker) -> str:
     return f"Force-released slot {target}."
 
 
+def _prompt_new_repo_interactive(
+    console: Console, config: OrchardConfig
+) -> tuple[OrchardConfig, str]:
+    """Interactively create, git-init, optionally publish to GitHub, and register a new repo."""
+    console.print(
+        f"\n[bold cyan]Create & register new repo in context {config.context}[/bold cyan]"
+    )
+    console.print("[dim]Esc to cancel.[/dim]")
+
+    raw_name = _prompt_line("  Repo name (e.g. my-idea): ", config=config)
+    if raw_name is None or not raw_name.strip():
+        return config, "Cancelled new repo."
+    name = raw_name.strip().lower()
+
+    default_dir = default_projects_dir(config) / name
+    raw_path = _prompt_line(f"  Path [{default_dir}]: ", config=config)
+    if raw_path is None:
+        return config, "Cancelled new repo."
+    target_path = Path(raw_path.strip()).expanduser() if raw_path.strip() else default_dir
+
+    raw_gh = _prompt_line("  Create on GitHub? [none/private/public] (none): ", config=config)
+    if raw_gh is None:
+        return config, "Cancelled new repo."
+    gh_choice = raw_gh.strip().lower()
+    gh_vis = ""
+    if gh_choice in ("private", "priv", "p"):
+        gh_vis = "private"
+    elif gh_choice in ("public", "pub"):
+        gh_vis = "public"
+    elif gh_choice not in ("", "none", "n", "no"):
+        return config, f"Invalid GitHub option {gh_choice!r}; expected none, private, or public."
+
+    description = ""
+    if gh_vis:
+        raw_desc = _prompt_line("  GitHub description (optional): ", config=config)
+        if raw_desc is None:
+            return config, "Cancelled new repo."
+        description = raw_desc.strip()
+
+    try:
+        added, gh_note = create_and_register_repo(
+            config,
+            name,
+            path=target_path,
+            github_visibility=gh_vis,
+            description=description,
+        )
+        reloaded = load_config(config.config_path)
+    except ValueError as exc:
+        return config, f"New repo failed: {exc}"
+
+    suffix = f" ({gh_note})" if gh_note else ""
+    return reloaded, f"Created & registered repo {added.name} -> {added.path}{suffix}"
+
+
 def _prompt_transfer_peer(
     console: Console, config: OrchardConfig, direction_label: str
 ) -> str | None:
@@ -2560,7 +2621,7 @@ def run_tui(
         arch_hint = f"a: archive ({len(archived)})" if archived else "a: archive"
         mon_hint = f" • m: monitors ({len(monitors)})" if monitors else ""
         keys = Text(
-            f"↑/↓ PgUp/PgDn: scroll • Enter: attach • n: spawn "
+            f"↑/↓ PgUp/PgDn: scroll • Enter: attach • n: spawn • R: new repo "
             f"• t/T: push/pull • d: archive • {arch_hint}{mon_hint} • l: lease • r: reap • q: quit",
             style="dim",
         )
@@ -2866,7 +2927,7 @@ def run_tui(
                             )
                             force_refresh_event.set()
                             live.update(render(), refresh=True)
-                        elif key in ("ENTER", "l", "n", "t", "T"):
+                        elif key in ("ENTER", "l", "n", "R", "t", "T"):
                             action = key
                             break
             finally:
@@ -2932,6 +2993,11 @@ def run_tui(
                 toast = _release_lease_from_tui(console, broker)
             elif action == "n":
                 toast = _prompt_spawn_interactive(console, config, store)
+            elif action == "R":
+                config, toast = _prompt_new_repo_interactive(console, config)
+                if mobile_server is not None:
+                    mobile_server.hub.config = config
+                force_refresh_event.set()
             elif action == "TRANSFER_PUSH" and transfer_target is not None:
                 toast = _transfer_push_from_tui(console, config, transfer_target)
             elif action == "t":
