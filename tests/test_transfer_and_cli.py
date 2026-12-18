@@ -49,7 +49,38 @@ def test_cli_init_context_repo_and_notify(tmp_path: Path, monkeypatch: pytest.Mo
     assert main(["context", "list"]) == 0
     assert main(["context", "show"]) == 0
     assert main(["-c", "personal", "repo", "list"]) == 0
+    assert main(["-c", "personal", "inbox"]) == 0
+    assert main(["-c", "personal", "archive"]) == 0
+    assert main(["-c", "personal", "stats", "--no-remote"]) == 0
+    assert main(["-c", "personal", "monitors", "list"]) == 0
+    assert main(["-c", "personal", "lease", "status"]) == 0
     assert main(["-c", "personal", "reap"]) == 0
+
+    called: dict[str, object] = {}
+
+    def _fake_run_tui(
+        config: object,
+        *,
+        refresh_seconds: float = 2.0,
+        include_remote: bool = True,
+        mobile: bool | None = None,
+        mobile_host: str | None = None,
+        mobile_port: int | None = None,
+    ) -> None:
+        called.update(
+            {
+                "refresh_seconds": refresh_seconds,
+                "include_remote": include_remote,
+                "mobile": mobile,
+                "mobile_host": mobile_host,
+                "mobile_port": mobile_port,
+            }
+        )
+
+    monkeypatch.setattr("orchard.notify.run_tui", _fake_run_tui)
+    assert main(["-c", "personal", "tui", "--mobile", "--no-remote"]) == 0
+    assert called["mobile"] is True
+    assert called["include_remote"] is False
 
 
 def test_transfer_inspect_preflight_and_export(

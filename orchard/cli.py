@@ -8,6 +8,7 @@ import os
 import secrets
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -270,7 +271,7 @@ def _cmd_inbox(config: OrchardConfig, args: argparse.Namespace) -> int:
     tasks = store.list_all()
     if args.attention:
         tasks = [t for t in tasks if t.needs_attention]
-    console.print(build_tasks_table(tasks, title=f"Orchard Inbox [{config.context}]"))
+    console.print(build_tasks_table(tasks, time.time()))
     return 0
 
 
@@ -360,7 +361,7 @@ def _cmd_archive(config: OrchardConfig, args: argparse.Namespace) -> int:
     query = " ".join(args.query).strip()
     if query:
         tasks = filter_tasks(tasks, query)
-    console.print(build_archive_table(tasks, query=query))
+    console.print(build_archive_table(tasks, time.time(), query=query))
     return 0
 
 
@@ -478,14 +479,15 @@ def _cmd_tui(config: OrchardConfig, args: argparse.Namespace) -> int:
     elif args.no_mobile:
         mobile_enabled = False
 
-    return run_tui(
+    run_tui(
         config,
         refresh_seconds=args.refresh,
         include_remote=not args.no_remote,
-        mobile_enabled=mobile_enabled,
+        mobile=mobile_enabled,
         mobile_host=args.mobile_host,
         mobile_port=args.mobile_port,
     )
+    return 0
 
 
 def _cmd_mobile(config: OrchardConfig, args: argparse.Namespace) -> int:
@@ -638,15 +640,20 @@ def _cmd_preview(config: OrchardConfig, args: argparse.Namespace) -> int:
 
 
 def _cmd_paste(config: OrchardConfig, args: argparse.Namespace) -> int:
-    from orchard.notify import paste_into_tmux_pane
+    from orchard.notify import paste_clipboard_content, paste_into_tmux_pane
 
-    return paste_into_tmux_pane(
+    text = paste_clipboard_content(
         config,
-        pane_id=args.tmux_pane,
+        prefix=args.prefix or "paste",
         remote_only=args.remote_only,
-        fallback_send_ctrl_v=args.fallback_send_ctrl_v,
-        prefix=args.prefix,
     )
+    ok = paste_into_tmux_pane(
+        args.tmux_pane,
+        text,
+        fallback_send_ctrl_v=args.fallback_send_ctrl_v,
+        context=config.context,
+    )
+    return 0 if ok else 1
 
 
 # --- Resource pools, repos, stats, reap ---
@@ -797,10 +804,9 @@ def _cmd_stats(config: OrchardConfig, args: argparse.Namespace) -> int:
         read_remote_hosts_memory,
     )
 
-    mems = [read_local_memory()]
-    if not args.no_remote:
-        mems.extend(read_remote_hosts_memory(config))
-    console.print(build_memory_panel(mems))
+    local_mem = read_local_memory()
+    remote_mems = [] if args.no_remote else read_remote_hosts_memory(config)
+    console.print(build_memory_panel(local_mem, remote_mems))
     if config.pools:
         console.print(build_pools_table(PoolBroker(config).status()))
     return 0
@@ -856,8 +862,8 @@ def _cmd_monitors(config: OrchardConfig, args: argparse.Namespace) -> int:
     store = MonitorStore(config)
 
     if sub == "list":
-        states = {name: store.get(name) for name in config.monitors}
-        console.print(build_monitors_table(config, states))
+        items = [(mon, store.get(name)) for name, mon in config.monitors.items()]
+        console.print(build_monitors_table(items, time.time()))
         return 0
 
     if sub == "install-timer":
@@ -924,18 +930,15 @@ def _cmd_monitors(config: OrchardConfig, args: argparse.Namespace) -> int:
 
 
 def _cmd_transfer(config: OrchardConfig, args: argparse.Namespace) -> int:
-    from orchard.transfer import TransferError, pull_task, push_task
+    from orchard.transfer import TransferError, pull_task_from_peer, push_task_to_peer
 
     if bool(args.peer) == bool(args.from_peer):
         console.print("[red]Specify either `<peer>` (push) or `--from <peer>` (pull).[/]")
         return 1
 
-    def _progress(stage: str, detail: str) -> None:
-        console.print(f"[dim][{stage}][/] {detail}")
-
     try:
         if args.from_peer:
-            res = pull_task(
+            res = pull_task_from_peer(
                 config,
                 args.slug,
                 args.from_peer,
@@ -946,8 +949,7 @@ def _cmd_transfer(config: OrchardConfig, args: argparse.Namespace) -> int:
                 force=args.force,
                 keep_source=args.keep_source,
                 purge_source=args.purge_source,
-                no_start=args.no_start,
-                on_progress=_progress,
+                start_session=not args.no_start,
             )
             console.print(
                 f"[green]Pulled {res.slug!r}[/] from {args.from_peer} "
@@ -962,7 +964,7 @@ def _cmd_transfer(config: OrchardConfig, args: argparse.Namespace) -> int:
                 )
             return 0
 
-        res = push_task(
+        res = push_task_to_peer(
             config,
             args.slug,
             args.peer,
@@ -973,8 +975,7 @@ def _cmd_transfer(config: OrchardConfig, args: argparse.Namespace) -> int:
             force=args.force,
             keep_source=args.keep_source,
             purge_source=args.purge_source,
-            no_start=args.no_start,
-            on_progress=_progress,
+            start_session=not args.no_start,
         )
         console.print(f"[green]Pushed {res.slug!r}[/] to {args.peer} ({res.resume_mode})")
         return 0
