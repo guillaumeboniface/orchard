@@ -5,7 +5,7 @@ You are running inside an ephemeral git worktree managed by `orchard` (context: 
 ## Rules
 1. **Stay on your branch.** Only touch your own branch (`$ORCHARD_BRANCH`). Never run global destructive git commands (`git gc`, `git prune`, `git branch -D` on other branches).
 2. **Be mindful of machine resources.** Prefer targeted checks/tests over spinning up unnecessary background servers.
-3. **Managing repos in `orchard`:** Run `orchard repo list` to see registered repos, or `orchard repo add <name> <path>` to register a new local git repository so tasks can be spawned on it (`orchard spawn <slug> "..." --repo <name>`).
+3. **Managing repos in `orchard`:** Run `orchard repo list` to see registered repos, `orchard repo add <name> <path>` to register an existing git repo, or `orchard repo new <name> [path] [--private|--public]` to create and register a brand-new git repo so tasks can be spawned on it (`orchard spawn <slug> "..." --repo <name>`).
 
 ## Default completion stance (code-change tasks)
 When your task requests a code, config, or doc change, carry it all the way to a clean, review-ready state:

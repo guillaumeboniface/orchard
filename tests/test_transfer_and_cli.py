@@ -82,6 +82,17 @@ def test_cli_init_context_repo_and_notify(tmp_path: Path, monkeypatch: pytest.Mo
     assert called["mobile"] is True
     assert called["include_remote"] is False
 
+    # `orchard repo new` creates, initializes, commits, and registers a brand-new repo
+    new_repo_dir = tmp_path / "brand-new"
+    assert main(["-c", "personal", "repo", "new", "brand-new", str(new_repo_dir)]) == 0
+    assert (new_repo_dir / ".git").is_dir()
+    assert (new_repo_dir / "README.md").is_file()
+    reloaded = load_config(context="personal")
+    assert "brand-new" in reloaded.repos
+    assert reloaded.repos["brand-new"].base_ref == "main"
+    wt, branch = create_ephemeral_worktree(reloaded, "first-task", repo="brand-new")
+    assert wt.is_dir() and branch == "orchard/first-task"
+
 
 def test_transfer_inspect_preflight_and_export(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

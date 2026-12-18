@@ -74,7 +74,7 @@ Every context gets its own:
 # Contexts & repos
 orchard init [<context>] [--repo <path>] [--agent <name>]
 orchard context list | create <name> | use <name> | show | rm <name>
-orchard repo list | add <name> <path>
+orchard repo list | add <name> <path> [--init] | new <name> [path] [--private|--public]
 
 # Task lifecycle
 orchard spawn <slug> "<prompt>" [--repo <name>] [--agent claude|codex|agy] [--attach]

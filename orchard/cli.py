@@ -749,6 +749,51 @@ def _detect_default_base_ref(repo_path: Path) -> str:
     return "HEAD"
 
 
+def _default_projects_dir(config: OrchardConfig) -> Path:
+    """Infer parent projects directory from existing repos, falling back to ~/projects."""
+    if config.defaults.repo and config.defaults.repo in config.repos:
+        return config.repos[config.defaults.repo].path.parent
+    if config.repos:
+        return next(iter(config.repos.values())).path.parent
+    return (Path.home() / "projects").resolve()
+
+
+def _init_git_repository(repo_path: Path, *, name: str) -> None:
+    """Create *repo_path* (if needed), run `git init -b main`, and ensure at least one commit."""
+    repo_path.mkdir(parents=True, exist_ok=True)
+    if not (repo_path / ".git").exists():
+        proc = subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=repo_path,
+            text=True,
+            capture_output=True,
+        )
+        if proc.returncode != 0:
+            raise ValueError(f"git init failed: {proc.stderr.strip()}")
+    has_head = subprocess.run(
+        ["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", "HEAD"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if has_head.returncode != 0:
+        readme = repo_path / "README.md"
+        if not readme.exists():
+            readme.write_text(f"# {name}\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo_path), "add", "-A"], check=False, capture_output=True)
+        commit_cmd = [
+            "git",
+            "-C",
+            str(repo_path),
+            "commit",
+            "--allow-empty",
+            "-m",
+            "Initial commit",
+        ]
+        proc = subprocess.run(commit_cmd, text=True, capture_output=True)
+        if proc.returncode != 0:
+            raise ValueError(f"Initial git commit failed: {proc.stderr.strip()}")
+
+
 def _cmd_repo(config: OrchardConfig, args: argparse.Namespace) -> int:
     sub = args.repo_cmd or "list"
     if sub == "list":
@@ -770,8 +815,77 @@ def _cmd_repo(config: OrchardConfig, args: argparse.Namespace) -> int:
         console.print(table)
         return 0
 
+    if sub == "new":
+        clean_name = args.name.strip().lower()
+        if not clean_name or not all(c.isalnum() or c in "-_" for c in clean_name):
+            console.print(
+                f"[red]Invalid repo name {args.name!r}; "
+                "use lowercase letters, digits, hyphens, or underscores.[/]"
+            )
+            return 1
+        repo_path = (
+            Path(args.path).expanduser().resolve()
+            if args.path
+            else (_default_projects_dir(config) / clean_name).resolve()
+        )
+        try:
+            _init_git_repository(repo_path, name=clean_name)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/]")
+            return 1
+
+        if args.public or args.private or args.github:
+            vis = "--public" if args.public else "--private"
+            gh_cmd = [
+                "gh",
+                "repo",
+                "create",
+                args.github if isinstance(args.github, str) and args.github else clean_name,
+                vis,
+                "--source",
+                str(repo_path),
+                "--remote",
+                "origin",
+                "--push",
+            ]
+            if args.description:
+                gh_cmd.extend(["--description", args.description])
+            proc = subprocess.run(gh_cmd, text=True, capture_output=True)
+            if proc.returncode != 0:
+                console.print(f"[red]gh repo create failed: {proc.stderr.strip()}[/]")
+                return 1
+            if proc.stdout.strip():
+                console.print(f"[dim]{proc.stdout.strip()}[/]")
+
+        base_ref = args.base_ref or _detect_default_base_ref(repo_path)
+        env_local = Path(args.env_local).expanduser() if args.env_local else None
+        proto = Path(args.protocol).expanduser() if args.protocol else None
+        try:
+            added = add_repo_to_config(
+                config,
+                clean_name,
+                repo_path,
+                base_ref=base_ref,
+                env_local=env_local,
+                protocol_prompt=proto,
+            )
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/]")
+            return 1
+        console.print(
+            f"[green]Created & registered repo [bold]{added.name}[/bold] -> "
+            f"{added.path} ({added.base_ref})[/]"
+        )
+        return 0
+
     if sub == "add":
         repo_path = Path(args.path).expanduser().resolve()
+        if getattr(args, "init", False):
+            try:
+                _init_git_repository(repo_path, name=args.name)
+            except ValueError as exc:
+                console.print(f"[red]{exc}[/]")
+                return 1
         base_ref = args.base_ref or _detect_default_base_ref(repo_path)
         env_local = Path(args.env_local).expanduser() if args.env_local else None
         proto = Path(args.protocol).expanduser() if args.protocol else None
@@ -1308,12 +1422,35 @@ def build_parser() -> argparse.ArgumentParser:
     sp_run.add_argument("cmd", nargs=argparse.REMAINDER)
 
     # repo
-    sp_repo = sub.add_parser("repo", help="List or register git repositories")
+    sp_repo = sub.add_parser("repo", help="List, create, or register git repositories")
     repo_sub = sp_repo.add_subparsers(dest="repo_cmd")
     repo_sub.add_parser("list", help="List registered repositories")
+    sp_rn = repo_sub.add_parser("new", help="Create, git-init, and register a new repository")
+    sp_rn.add_argument("name", help="Repository name (e.g. my-app)")
+    sp_rn.add_argument(
+        "path", nargs="?", default=None, help="Target directory (default: ~/projects/<name>)"
+    )
+    sp_rn.add_argument("--base-ref", default=None)
+    sp_rn.add_argument("--env-local", default=None)
+    sp_rn.add_argument("--protocol", default=None)
+    sp_rn.add_argument(
+        "--private", action="store_true", help="Also create a private GitHub repo via gh"
+    )
+    sp_rn.add_argument(
+        "--public", action="store_true", help="Also create a public GitHub repo via gh"
+    )
+    sp_rn.add_argument(
+        "--github",
+        nargs="?",
+        const="",
+        default=None,
+        help="Create GitHub repo (optional owner/name)",
+    )
+    sp_rn.add_argument("--description", default="", help="GitHub repository description")
     sp_ra = repo_sub.add_parser("add", help="Register a local git repository")
     sp_ra.add_argument("name")
     sp_ra.add_argument("path")
+    sp_ra.add_argument("--init", action="store_true", help="Initialize git repo if missing")
     sp_ra.add_argument("--base-ref", default=None)
     sp_ra.add_argument("--env-local", default=None)
     sp_ra.add_argument("--protocol", default=None)
