@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="orchard">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <title>orchard — Mobile</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Sticky Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-dot" id="conn-dot" title="Live connection status"></span>
+        <span class="brand-title">orchard</span>
+        <span class="context-pill hidden" id="context-pill" title="Active orchard context"></span>
+        <span class="host-pill" id="host-pill">connecting…</span>
+      </div>
+      <div class="topbar-right">
+        <button class="mem-chip" id="mem-chip" type="button" title="View machine resources &amp; pools">
+          <span id="mem-chip-text">RAM —</span>
+        </button>
+        <button class="btn btn-primary btn-sm" id="btn-spawn" type="button">+ Spawn</button>
+      </div>
+    </header>
+
+    <!-- Desktop / Tablet inline tab bar (hidden on narrow mobile, shown >= 768px) -->
+    <nav class="desktop-nav" aria-label="Primary navigation">
+      <button class="dtab active" data-tab="inbox" type="button">
+        Inbox <span class="tab-count" id="dcount-inbox">0</span>
+      </button>
+      <button class="dtab" data-tab="archive" type="button">
+        Archive <span class="tab-count" id="dcount-archive">0</span>
+      </button>
+      <button class="dtab" data-tab="monitors" type="button">
+        Monitors <span class="tab-count" id="dcount-monitors">0</span>
+      </button>
+      <button class="dtab" data-tab="pools" type="button">
+        Pools &amp; Host <span class="tab-count" id="dcount-pools">0</span>
+      </button>
+    </nav>
+
+    <!-- Main Scrollable Viewport -->
+    <main class="main-content" id="main-content">
+      <!-- INBOX VIEW -->
+      <section class="view active" id="view-inbox" data-view="inbox">
+        <div class="monitors-strip hidden" id="monitors-strip"></div>
+        <div class="toolbar-row">
+          <div class="segmented" role="group" aria-label="Filter inbox">
+            <button class="seg-btn active" id="filter-all" type="button">All</button>
+            <button class="seg-btn" id="filter-attn" type="button">
+              Attention <span class="inline-badge hidden" id="attn-badge">0</span>
+            </button>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-ghost btn-sm" id="btn-pull-peer" type="button" title="Pull a task from a remote peer">Pull</button>
+            <button class="btn btn-ghost btn-sm" id="btn-reap-quick" type="button" title="Reap expired leases &amp; dead tasks">Reap</button>
+          </div>
+        </div>
+        <div class="card-list" id="inbox-list"></div>
+      </section>
+
+      <!-- ARCHIVE VIEW -->
+      <section class="view" id="view-archive" data-view="archive">
+        <div class="search-bar">
+          <input
+            id="archive-search"
+            type="search"
+            class="search-input"
+            placeholder="Search archived tasks (slug, repo, prompt, branch)…"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+          >
+          <button class="btn btn-ghost btn-sm hidden" id="archive-search-clear" type="button">Clear</button>
+        </div>
+        <div class="card-list" id="archive-list"></div>
+      </section>
+
+      <!-- MONITORS VIEW -->
+      <section class="view" id="view-monitors" data-view="monitors">
+        <div class="card-list" id="monitors-list"></div>
+      </section>
+
+      <!-- POOLS & RESOURCES VIEW -->
+      <section class="view" id="view-pools" data-view="pools">
+        <div class="section-header">
+          <h2>Machine Resources</h2>
+          <button class="btn btn-ghost btn-sm" id="btn-reap" type="button">Reap Expired</button>
+        </div>
+        <div class="resource-grid" id="memory-list"></div>
+
+        <div class="section-header">
+          <h2>Resource Pools</h2>
+        </div>
+        <div class="card-list" id="pools-list"></div>
+
+        <div id="waiters-section" class="hidden">
+          <div class="section-header">
+            <h2>Queue Waiters</h2>
+          </div>
+          <div class="card-list" id="waiters-list"></div>
+        </div>
+
+        <div id="jobs-section" class="hidden">
+          <div class="section-header">
+            <h2>Recent Runs</h2>
+          </div>
+          <div class="card-list" id="jobs-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation (Mobile) -->
+    <nav class="bottom-nav" aria-label="Mobile navigation">
+      <button class="btab active" data-tab="inbox" type="button">
+        <span class="btab-icon" aria-hidden="true">◈</span>
+        <span class="btab-label">Inbox</span>
+        <span class="btab-badge hidden" id="bcount-inbox">0</span>
+      </button>
+      <button class="btab" data-tab="archive" type="button">
+        <span class="btab-icon" aria-hidden="true">◫</span>
+        <span class="btab-label">Archive</span>
+        <span class="btab-badge muted hidden" id="bcount-archive">0</span>
+      </button>
+      <button class="btab" data-tab="monitors" type="button">
+        <span class="btab-icon" aria-hidden="true">◉</span>
+        <span class="btab-label">Monitors</span>
+        <span class="btab-badge warn hidden" id="bcount-monitors">!</span>
+      </button>
+      <button class="btab" data-tab="pools" type="button">
+        <span class="btab-icon" aria-hidden="true">▦</span>
+        <span class="btab-label">Pools</span>
+        <span class="btab-badge muted hidden" id="bcount-pools">0</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Full-Screen Live Terminal Overlay -->
+  <div id="terminal-overlay" class="terminal-overlay hidden" aria-hidden="true">
+    <header class="term-header">
+      <button class="btn btn-ghost btn-sm" id="term-back" type="button">← Back</button>
+      <div class="term-title-wrap">
+        <div class="term-title-row">
+          <span class="term-title" id="term-title">session</span>
+          <span class="status-pill" id="term-status"></span>
+        </div>
+        <div class="term-meta" id="term-meta"></div>
+      </div>
+      <div class="term-header-actions">
+        <button class="btn btn-ghost btn-icon" id="term-font-down" type="button" title="Smaller text">A-</button>
+        <button class="btn btn-ghost btn-icon" id="term-font-up" type="button" title="Larger text">A+</button>
+        <button class="btn btn-ghost btn-icon" id="term-fit" type="button" title="Auto-fit tmux pane width to this screen">Fit</button>
+        <button class="btn btn-ghost btn-icon" id="term-wrap" type="button" title="Toggle soft line wrap">Wrap</button>
+        <button class="btn btn-ghost btn-icon" id="term-actions" type="button" title="Task actions">•••</button>
+      </div>
+    </header>
+
+    <div class="term-dead-banner hidden" id="term-dead-banner">
+      <span>tmux session is not running.</span>
+      <button class="btn btn-primary btn-sm" id="term-revive-btn" type="button">Revive Session</button>
+    </div>
+
+    <div class="term-viewport" id="term-viewport">
+      <pre class="term-screen" id="term-screen">Connecting to session…</pre>
+      <button class="term-jump-bottom hidden" id="term-jump-bottom" type="button">↓ Latest</button>
+    </div>
+
+    <div class="quick-keys" id="quick-keys" aria-label="Terminal special keys">
+      <button class="qkey accent" data-key="Enter" type="button">Enter</button>
+      <button class="qkey" data-key="Escape" type="button">Esc</button>
+      <button class="qkey danger" data-key="C-c" type="button">Ctrl-C</button>
+      <button class="qkey" data-key="Tab" type="button">Tab</button>
+      <button class="qkey" data-key="BTab" type="button">⇧Tab</button>
+      <button class="qkey" data-key="Up" type="button">↑</button>
+      <button class="qkey" data-key="Down" type="button">↓</button>
+      <button class="qkey" data-key="Left" type="button">←</button>
+      <button class="qkey" data-key="Right" type="button">→</button>
+      <button class="qkey" data-key="y" type="button">y</button>
+      <button class="qkey" data-key="n" type="button">n</button>
+      <button class="qkey" data-key="1" type="button">1</button>
+      <button class="qkey" data-key="2" type="button">2</button>
+      <button class="qkey" data-key="3" type="button">3</button>
+      <button class="qkey" data-key="C-o" type="button">Ctrl-O</button>
+      <button class="qkey" data-key="C-d" type="button">Ctrl-D</button>
+      <button class="qkey" data-key="BSpace" type="button">⌫</button>
+      <button class="qkey" data-key="PPage" type="button">PgUp</button>
+      <button class="qkey" data-key="NPage" type="button">PgDn</button>
+    </div>
+
+    <form class="term-composer" id="term-composer">
+      <input type="file" id="term-file-input" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden">
+      <button class="btn btn-ghost btn-icon composer-attach" id="term-attach-img" type="button" title="Upload photo or screenshot">📷</button>
+      <textarea
+        id="term-input"
+        class="composer-input"
+        rows="1"
+        placeholder="Send prompt or command…"
+        autocapitalize="sentences"
+        autocomplete="off"
+      ></textarea>
+      <button class="btn btn-ghost btn-sm composer-paste" id="term-paste-only" type="button" title="Paste without pressing Enter">Paste</button>
+      <button class="btn btn-primary btn-sm composer-send" id="term-send" type="submit">Send</button>
+    </form>
+  </div>
+
+  <!-- Bottom Sheet / Modal Container -->
+  <div id="sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h3 id="sheet-title">Modal</h3>
+        <button class="btn btn-ghost btn-icon" id="sheet-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- Optional Auth Overlay -->
+  <div id="auth-overlay" class="auth-overlay hidden">
+    <form class="auth-card" id="auth-form">
+      <div class="auth-logo">orchard</div>
+      <h2>Tailnet Access Token</h2>
+      <p>Enter the token shown by <code>orchard mobile</code> to unlock controls.</p>
+      <input
+        id="auth-token-input"
+        type="password"
+        class="field-input"
+        placeholder="Paste token…"
+        autocomplete="current-password"
+        required
+      >
+      <div class="auth-error hidden" id="auth-error"></div>
+      <button class="btn btn-primary btn-full" type="submit">Unlock</button>
+    </form>
+  </div>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

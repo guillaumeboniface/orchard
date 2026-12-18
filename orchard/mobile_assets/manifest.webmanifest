@@ -1,0 +1,17 @@
+{
+  "name": "Orchard",
+  "short_name": "orchard",
+  "description": "Mobile control plane for Orchard multi-agent orchestrator",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

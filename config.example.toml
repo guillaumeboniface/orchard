@@ -1,0 +1,123 @@
+# Orchard example configuration
+# Copy to ~/.config/orchard/contexts/<name>/config.toml (or run `orchard init <name>`).
+# Machine-local overrides can live in a sibling `config.local.toml` (automatically deep-merged).
+
+[context]
+name = "personal"
+
+[paths]
+worktrees_dir = "~/.local/share/orchard/personal/worktrees"
+state_dir = "~/.local/share/orchard/personal/state"
+protocol_prompt = "~/.config/orchard/contexts/personal/protocol.md"
+
+[defaults]
+repo = "my-app"
+agent = "claude"             # claude | codex | agy | or custom [agents.*]
+base_ref = "origin/main"
+branch_prefix = "orchard"    # creates branches like orchard/<slug>
+lease_ttl_minutes = 30
+stale_waiter_seconds = 120
+idle_attention_seconds = 90
+
+# Optional environment variables exported into every spawned agent shell & hook:
+# [defaults.env]
+# MY_ENV_FLAG = "1"
+
+[cgroups]
+enabled = true               # uses systemd-run --user --scope on Linux (no-op on macOS)
+agent_memory_high = "2.5G"
+agent_memory_max = "4G"
+slot_memory_max = "8G"
+
+# Tailscale-bound mobile PWA & static preview server (`orchard mobile` / `orchard tui --mobile`).
+# Each context should use its own non-overlapping port pair (port, port + 1).
+[mobile]
+enabled = false
+host = "tailscale"           # auto-detect 100.x.y.z Tailscale IP, or explicit IP like "127.0.0.1"
+port = 8430                  # preview server runs on port + 1 (8431) by default
+token = ""                   # optional shared auth token (empty = tailnet-only + CSRF)
+
+# Optional remote Linux desktop SSH host for `Ctrl-V` screenshot/text paste over SSH.
+[clipboard]
+remote_ssh_host = ""
+
+# Lifecycle hooks (shell commands executed with ORCHARD_CONTEXT, ORCHARD_TASK, ORCHARD_REPO,
+# ORCHARD_BRANCH, ORCHARD_WORKTREE, ORCHARD_STATUS, ORCHARD_MESSAGE in the environment).
+[hooks]
+# post_worktree_create = "pnpm install --frozen-lockfile"
+# pre_worktree_remove = ""
+# on_spawn = ""
+# on_notify = 'notify-send "Orchard [$ORCHARD_CONTEXT] $ORCHARD_TASK" "$ORCHARD_STATUS: $ORCHARD_MESSAGE"'
+# on_archive = ""
+# on_resume = ""
+# on_purge = ""
+
+# Named repositories managed by this context.
+[repos.my-app]
+path = "~/projects/my-app"
+base_ref = "origin/main"
+# env_local = "~/projects/my-app/.env.local"
+# protocol_prompt = "~/.config/orchard/contexts/personal/protocol.md"
+# [repos.my-app.env]
+# NODE_ENV = "development"
+# [repos.my-app.hooks]
+# post_worktree_create = "cp -n ../.env.local .env.local || true"
+
+# Optional custom task actions (`orchard action <name> <slug>` and mobile action sheet).
+# [actions.test]
+# label = "Run test suite"
+# command = "pytest -q"
+# pool = "ci"
+# detach = false
+
+# Optional custom CLI agents beyond built-in claude, codex, agy.
+# [agents.aider]
+# command = ["aider", "--message"]
+# resume_command = ["aider"]
+# prompt_mode = "arg"
+
+# Optional fixed-size resource pools (`orchard run --pool <name> -- <cmd>`).
+# Slots shared across pools are globally mutually exclusive.
+# [pools.gpu]
+# slots = ["gpu-0"]
+#
+# [slots.gpu-0]
+# ssh_host = ""              # empty = local; or an SSH alias like "gpu-box"
+# workdir = ""
+# memory_max = "16G"
+# [slots.gpu-0.env]
+# CUDA_VISIBLE_DEVICES = "0"
+
+# Optional remote peers for `orchard transfer <slug> <peer>` / `orchard transfer <slug> --from <peer>`.
+# [peers.macbook]
+# ssh_host = "macbook"
+# orchard_bin = "orchard"
+# orchard_context = "personal"
+
+# Optional always-on periodic monitors (`orchard tick` / `orchard monitors`).
+# [monitors.ci-main]
+# schedule = "5m"
+# kind = "builtin"
+# builtin = "github_workflow"
+# action = "spawn"
+# mode = "observe"           # observe | active
+# repo = "my-app"
+# gh_repo = "owner/my-app"
+# workflow = "ci.yml"
+# branch = "main"
+# max_active_tasks = 1
+# cooldown_hours = 4
+# max_spawns_per_day = 3
+# auto_cleanup_on_done = "archive"
+#
+# [monitors.dependabot]
+# schedule = "1h"
+# kind = "builtin"
+# builtin = "dependabot_prs"
+# action = "spawn"
+# mode = "observe"
+# repo = "my-app"
+# gh_repo = "owner/my-app"
+# max_active_tasks = 1
+# cooldown_hours = 2
+# max_spawns_per_day = 4
