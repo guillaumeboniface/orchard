@@ -316,6 +316,11 @@ def spawn_agent_tmux(
     )
     if proc.returncode != 0:
         raise AgentError(f"Failed to start tmux session {session!r}: {proc.stderr.strip()}")
+    _configure_tmux_session_options(
+        session,
+        config_path=config.config_path,
+        context=config.context,
+    )
     return session
 
 
@@ -328,40 +333,22 @@ def set_terminal_title(title: str) -> None:
             pass
 
 
-def _tmux_binding_is_user_custom(table: str, key: str) -> bool:
-    proc = subprocess.run(
-        ["tmux", "list-keys", "-T", table, key],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0 or not proc.stdout.strip():
-        return False
-    return "paste --" not in proc.stdout
+def _tmux_dq(value: str) -> str:
+    """Escape a string for inclusion inside a tmux double-quoted command argument."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def attach_tmux(
+def _tmux_run_shell_cmd(shell_cmd: str) -> str:
+    return f'run-shell -b "{_tmux_dq(shell_cmd)}"'
+
+
+def _configure_tmux_session_options(
     session: str,
     *,
-    title: str | None = None,
     config_path: Path | None = None,
     context: str | None = None,
-) -> int:
-    if not tmux_session_exists(session):
-        raise AgentError(f"tmux session {session!r} is not running")
-    tab_title = title or session
-    subprocess.run(
-        ["tmux", "set-option", "-t", session, "set-titles", "on"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    subprocess.run(
-        ["tmux", "set-option", "-t", session, "set-titles-string", tab_title],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+) -> None:
+    """Set Orchard metadata and clipboard/passthrough options on a tmux session."""
     if config_path is not None:
         subprocess.run(
             ["tmux", "set-option", "-t", session, "@orchard_config", str(config_path)],
@@ -388,56 +375,152 @@ def attach_tmux(
         stderr=subprocess.DEVNULL,
         check=False,
     )
+
+
+def _tmux_binding_is_user_custom(table: str, key: str) -> bool:
+    proc = subprocess.run(
+        ["tmux", "list-keys", "-T", table, key],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return False
+    return "paste --" not in proc.stdout
+
+
+def _build_tmux_paste_bind_commands(
+    *,
+    orchard_bin: str,
+    orch_bin: str | None = None,
+) -> dict[tuple[str, str], list[str]]:
+    """Build tmux bind-key commands for `prefix v`, `prefix C-v`, and `root C-v`.
+
+    When `orch` is also installed on the same host/tmux server, the generated bindings
+    dispatch `orchard-*` sessions to `orchard` and `orch-*` sessions to `orch` so both
+    tools coexist on the shared tmux server without clobbering each other's Ctrl-V paste.
+    """
+    orchard_bin_sh = shlex.quote(orchard_bin)
+    orchard_paste_shell = (
+        f'{orchard_bin_sh} --config "#{{@orchard_config}}" paste --tmux-pane "#{{pane_id}}"'
+    )
+    orchard_ctrl_v_cond = (
+        "#{&&:#{m:orchard-*,#{session_name}},"
+        "#{!:#{m/r:^(vim|nvim|vi|nano|less)$,#{pane_current_command}}}}"
+    )
+    orchard_ctrl_v_shell = (
+        f'{orchard_bin_sh} --config "#{{@orchard_config}}" paste --remote-only '
+        f'--fallback-send-ctrl-v --tmux-pane "#{{pane_id}}"'
+    )
+    orchard_ctrl_v_run = _tmux_run_shell_cmd(orchard_ctrl_v_shell)
+
+    if orch_bin:
+        orch_bin_sh = shlex.quote(orch_bin)
+        orch_paste_shell = (
+            f'{orch_bin_sh} --config "#{{@orch_config}}" paste --tmux-pane "#{{pane_id}}"'
+        )
+        orch_prefix_cond = "#{&&:#{m:orch-*,#{session_name}},#{!=:#{@orch_config},}}"
+        prefix_v_cmd = [
+            "tmux",
+            "bind-key",
+            "v",
+            "if-shell",
+            "-F",
+            orch_prefix_cond,
+            _tmux_run_shell_cmd(orch_paste_shell),
+            _tmux_run_shell_cmd(orchard_paste_shell),
+        ]
+        prefix_ctrl_v_cmd = [
+            "tmux",
+            "bind-key",
+            "C-v",
+            "if-shell",
+            "-F",
+            orch_prefix_cond,
+            _tmux_run_shell_cmd(orch_paste_shell),
+            _tmux_run_shell_cmd(orchard_paste_shell),
+        ]
+        orch_ctrl_v_cond = (
+            "#{&&:#{m:orch-*,#{session_name}},"
+            "#{!:#{m/r:^(vim|nvim|vi|nano|less)$,#{pane_current_command}}}}"
+        )
+        orch_ctrl_v_shell = (
+            f'{orch_bin_sh} --config "#{{@orch_config}}" paste --remote-only '
+            f'--fallback-send-ctrl-v --tmux-pane "#{{pane_id}}"'
+        )
+        orch_ctrl_v_run = _tmux_run_shell_cmd(orch_ctrl_v_shell)
+        ctrl_v_fallback = (
+            f'if-shell -F "{_tmux_dq(orch_ctrl_v_cond)}" '
+            f'"{_tmux_dq(orch_ctrl_v_run)}" '
+            '"send-keys C-v"'
+        )
+    else:
+        prefix_v_cmd = ["tmux", "bind-key", "v", "run-shell", "-b", orchard_paste_shell]
+        prefix_ctrl_v_cmd = ["tmux", "bind-key", "C-v", "run-shell", "-b", orchard_paste_shell]
+        ctrl_v_fallback = "send-keys C-v"
+
+    root_ctrl_v_cmd = [
+        "tmux",
+        "bind-key",
+        "-n",
+        "C-v",
+        "if-shell",
+        "-F",
+        orchard_ctrl_v_cond,
+        orchard_ctrl_v_run,
+        ctrl_v_fallback,
+    ]
+    return {
+        ("prefix", "v"): prefix_v_cmd,
+        ("prefix", "C-v"): prefix_ctrl_v_cmd,
+        ("root", "C-v"): root_ctrl_v_cmd,
+    }
+
+
+def _install_tmux_paste_bindings() -> None:
+    orchard_bin = shutil.which("orchard") or "orchard"
+    orch_bin = shutil.which("orch")
+    commands = _build_tmux_paste_bind_commands(orchard_bin=orchard_bin, orch_bin=orch_bin)
+    for (table, key), cmd in commands.items():
+        if not _tmux_binding_is_user_custom(table, key):
+            subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+
+
+def attach_tmux(
+    session: str,
+    *,
+    title: str | None = None,
+    config_path: Path | None = None,
+    context: str | None = None,
+) -> int:
+    if not tmux_session_exists(session):
+        raise AgentError(f"tmux session {session!r} is not running")
+    tab_title = title or session
+    subprocess.run(
+        ["tmux", "set-option", "-t", session, "set-titles", "on"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    subprocess.run(
+        ["tmux", "set-option", "-t", session, "set-titles-string", tab_title],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    _configure_tmux_session_options(session, config_path=config_path, context=context)
     subprocess.run(
         ["tmux", "set-option", "-w", "-t", session, "window-size", "latest"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    orchard_bin = shutil.which("orchard") or "orchard"
-    orchard_bin_sh = shlex.quote(orchard_bin)
-    paste_cmd = f'{orchard_bin_sh} --config "#{{@orchard_config}}" paste --tmux-pane "#{{pane_id}}"'
-    if not _tmux_binding_is_user_custom("prefix", "v"):
-        subprocess.run(
-            ["tmux", "bind-key", "v", "run-shell", "-b", paste_cmd],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    if not _tmux_binding_is_user_custom("prefix", "C-v"):
-        subprocess.run(
-            ["tmux", "bind-key", "C-v", "run-shell", "-b", paste_cmd],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    if not _tmux_binding_is_user_custom("root", "C-v"):
-        ctrl_v_cond = (
-            "#{&&:#{m:orchard-*,#{session_name}},"
-            "#{!:#{m/r:^(vim|nvim|vi|nano|less)$,#{pane_current_command}}}}"
-        )
-        ctrl_v_shell = (
-            f'{orchard_bin_sh} --config "#{{@orchard_config}}" paste --remote-only '
-            f'--fallback-send-ctrl-v --tmux-pane "#{{pane_id}}"'
-        )
-        ctrl_v_shell_tmux_dq = ctrl_v_shell.replace("\\", "\\\\").replace('"', '\\"')
-        ctrl_v_cmd = f'run-shell -b "{ctrl_v_shell_tmux_dq}"'
-        subprocess.run(
-            [
-                "tmux",
-                "bind-key",
-                "-n",
-                "C-v",
-                "if-shell",
-                "-F",
-                ctrl_v_cond,
-                ctrl_v_cmd,
-                "send-keys C-v",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+    _install_tmux_paste_bindings()
     set_terminal_title(tab_title)
     if os.environ.get("TMUX"):
         proc = subprocess.run(["tmux", "switch-client", "-t", session])

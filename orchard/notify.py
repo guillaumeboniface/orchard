@@ -974,13 +974,50 @@ def _read_clipboard_osc5522(
     return None
 
 
-def _remote_clipboard_display_env_snippet() -> str:
+def _remote_clipboard_display_env_snippet(display_override: str = "") -> str:
+    """Return a bash snippet that discovers/exports the active remote Linux GUI session."""
+    override = display_override.strip()
+    override_stmt = ""
+    if override:
+        if override.startswith("wayland-"):
+            override_stmt = f"export WAYLAND_DISPLAY={shlex.quote(override)}; "
+        else:
+            override_stmt = f"export DISPLAY={shlex.quote(override)}; "
     return (
         'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
+        'export DBUS_SESSION_BUS_ADDRESS='
+        '"${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"; '
+        f"{override_stmt}"
+        "if command -v systemctl >/dev/null 2>&1; then "
+        "while IFS='=' read -r _k _v; do "
+        'case "$_k" in '
+        'DISPLAY) [ -z "${DISPLAY:-}" ] && [ -n "$_v" ] && export DISPLAY="$_v" ;; '
+        'XAUTHORITY) [ -z "${XAUTHORITY:-}" ] && [ -n "$_v" ] && export XAUTHORITY="$_v" ;; '
+        'WAYLAND_DISPLAY) [ -z "${WAYLAND_DISPLAY:-}" ] && [ -n "$_v" ] '
+        '&& export WAYLAND_DISPLAY="$_v" ;; '
+        'XDG_SESSION_TYPE) [ -z "${XDG_SESSION_TYPE:-}" ] && [ -n "$_v" ] '
+        '&& export XDG_SESSION_TYPE="$_v" ;; '
+        "esac; "
+        "done < <(systemctl --user show-environment 2>/dev/null || true); "
+        "fi; "
         'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then '
         'for _sock in "$XDG_RUNTIME_DIR"/wayland-*; do '
         '[ -S "$_sock" ] && export WAYLAND_DISPLAY="$(basename "$_sock")" && break; '
         "done; "
+        "fi; "
+        'if [ -z "${DISPLAY:-}" ] && [ -d /tmp/.X11-unix ]; then '
+        "for _sock in /tmp/.X11-unix/X*; do "
+        'if [ -S "$_sock" ] && [ -O "$_sock" ]; then '
+        'export DISPLAY=":${_sock##*/X}"; break; '
+        "fi; "
+        "done; "
+        "fi; "
+        'if [ -z "${XAUTHORITY:-}" ]; then '
+        'if [ -f "$XDG_RUNTIME_DIR/gdm/Xauthority" ]; then '
+        'export XAUTHORITY="$XDG_RUNTIME_DIR/gdm/Xauthority"; '
+        'elif [ -f "$HOME/.Xauthority" ]; then '
+        'export XAUTHORITY="$HOME/.Xauthority"; '
+        "fi; "
         "fi; "
         'export DISPLAY="${DISPLAY:-:0}"; '
     )
@@ -992,10 +1029,10 @@ def _read_clipboard_remote_linux(
     want_image: bool,
 ) -> ClipboardContent | None:
     """Fallback: read clipboard image/text from configured remote Linux desktop over SSH."""
-    remote_host = config.clipboard.remote_ssh_host.strip()
+    remote_host = config.clipboard.effective_remote_ssh_host
     if not remote_host:
         return None
-    display_snippet = _remote_clipboard_display_env_snippet()
+    display_snippet = _remote_clipboard_display_env_snippet(config.clipboard.display)
     want_img_flag = "1" if want_image else "0"
     remote_script = (
         f"{display_snippet}"
@@ -1235,7 +1272,7 @@ def _paste_from_clipboard(
         return text
 
     # 3. Remote Linux desktop over SSH (useful when running orchard tui inside tmux over SSH).
-    if config is not None and config.clipboard.remote_ssh_host.strip():
+    if config is not None and config.clipboard.effective_remote_ssh_host:
         remote = _read_clipboard_remote_linux(config, want_image=want_image)
         if remote is not None:
             if remote.image_bytes and attachments_dir is not None:
@@ -1261,7 +1298,7 @@ def paste_clipboard_content(
     """Resolve clipboard image (saved to attachments) or text for CLI / tmux paste."""
     attachments_dir = config.paths.attachments_dir
     if remote_only:
-        if not config.clipboard.remote_ssh_host.strip():
+        if not config.clipboard.effective_remote_ssh_host:
             return ""
         remote = _read_clipboard_remote_linux(config, want_image=True)
         if remote is None:

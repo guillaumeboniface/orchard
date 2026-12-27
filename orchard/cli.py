@@ -653,13 +653,18 @@ def _cmd_paste(config: OrchardConfig, args: argparse.Namespace) -> int:
         prefix=args.prefix or "paste",
         remote_only=args.remote_only,
     )
-    ok = paste_into_tmux_pane(
-        args.tmux_pane,
-        text,
-        fallback_send_ctrl_v=args.fallback_send_ctrl_v,
-        context=config.context,
-    )
-    return 0 if ok else 1
+    if args.tmux_pane:
+        ok = paste_into_tmux_pane(
+            args.tmux_pane,
+            text,
+            fallback_send_ctrl_v=args.fallback_send_ctrl_v,
+            context=config.context,
+        )
+        return 0 if ok else 1
+    if not text:
+        return 1
+    sys.stdout.write(text)
+    return 0
 
 
 # --- Resource pools, repos, stats, reap ---
@@ -1300,8 +1305,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_prev_url.add_argument("--port", type=int, default=None)
 
     # paste
-    sp_paste = sub.add_parser("paste", help="Paste clipboard text/screenshot into a tmux pane")
-    sp_paste.add_argument("--tmux-pane", required=True)
+    sp_paste = sub.add_parser(
+        "paste",
+        help="Read clipboard text/screenshot and optionally paste into a tmux pane",
+    )
+    sp_paste.add_argument("--tmux-pane", default=None)
     sp_paste.add_argument("--remote-only", action="store_true")
     sp_paste.add_argument("--fallback-send-ctrl-v", action="store_true")
     sp_paste.add_argument("--prefix", default="")
