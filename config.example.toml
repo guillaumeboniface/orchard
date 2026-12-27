@@ -37,9 +37,11 @@ host = "tailscale"           # auto-detect 100.x.y.z Tailscale IP, or explicit I
 port = 8430                  # preview server runs on port + 1 (8431) by default
 token = ""                   # optional shared auth token (empty = tailnet-only + CSRF)
 
-# Optional remote Linux desktop SSH host for `Ctrl-V` screenshot/text paste over SSH.
+# Optional remote Linux desktop SSH host for `Ctrl-V` screenshot/text paste over SSH
+# (set in `config.local.toml` for machine-local overrides, or export ORCHARD_CLIPBOARD_SSH_HOST).
 [clipboard]
 remote_ssh_host = ""
+display = ""                 # optional X11/Wayland display override (auto-detected when empty)
 
 # Lifecycle hooks (shell commands executed with ORCHARD_CONTEXT, ORCHARD_TASK, ORCHARD_REPO,
 # ORCHARD_BRANCH, ORCHARD_WORKTREE, ORCHARD_STATUS, ORCHARD_MESSAGE in the environment).

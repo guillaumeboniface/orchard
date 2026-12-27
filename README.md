@@ -111,6 +111,19 @@ orchard transfer <slug> --from <peer> [--attach]
 
 See [config.example.toml](config.example.toml) for a full reference of `[paths]`, `[defaults]`, `[cgroups]`, `[mobile]`, `[clipboard]`, `[hooks]`, `[actions.*]`, `[agents.*]`, `[repos.*]`, `[pools.*]`, `[slots.*]`, `[peers.*]`, and `[monitors.*]`.
 
+### Copy / paste images over SSH (Kitty & tmux)
+
+- **Inside `orchard tui` (direct over SSH, outside `tmux`):** pressing `Ctrl-V` in prompt inputs uses Kitty / Ghostty **OSC 5522** to pull PNG/JPEG screenshots (saved to `state/attachments/`) or text directly from your local clipboard over plain SSH.
+- **Inside attached `tmux` agent sessions over SSH:** tmux does not forward OSC 5522 responses, so configure your local Linux desktop SSH alias in your machine-local `config.local.toml` (sibling to `config.toml`) or via `ORCHARD_CLIPBOARD_SSH_HOST`:
+
+  ```toml
+  [clipboard]
+  remote_ssh_host = "linux"
+  ```
+
+  `orchard attach` automatically sets `@orchard_config`, `set-clipboard on`, `allow-passthrough on`, and binds `Ctrl-V` (inside `orchard-*` sessions outside `vim`/`nvim`/`vi`/`nano`/`less`) plus `Ctrl-b v` / `Ctrl-b Ctrl-v` to `orchard paste`. When `orch` is also installed on the same machine, the bindings automatically dispatch `orchard-*` sessions to `orchard` and `orch-*` sessions to `orch` without clobbering each other.
+  You can test remote clipboard resolution directly with `orchard paste --remote-only`.
+
 ## Development
 
 ```bash

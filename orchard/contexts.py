@@ -167,7 +167,7 @@ def resolve_config_path(
     context: str | None = None,
 ) -> tuple[Path, str]:
     """Resolve `(config_path, context_name)` from CLI args, env vars, current context, or CWD."""
-    if config_path is not None:
+    if config_path is not None and str(config_path).strip():
         resolved = Path(config_path).expanduser().resolve()
         inferred = _infer_context_from_path(resolved)
         return resolved, inferred
@@ -309,6 +309,11 @@ enabled = false
 host = "tailscale"
 port = {port}
 token = ""
+
+[clipboard]
+# Optional SSH host alias for pasting screenshots/text from a remote Linux desktop inside tmux.
+# Set in `config.local.toml` for machine-local overrides (or export ORCHARD_CLIPBOARD_SSH_HOST).
+# remote_ssh_host = "linux"
 
 [hooks]
 # post_worktree_create = ""

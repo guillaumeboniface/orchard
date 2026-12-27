@@ -167,6 +167,14 @@ class PeerConfig:
 @dataclass(frozen=True)
 class ClipboardConfig:
     remote_ssh_host: str = ""  # optional SSH host for remote Linux desktop clipboard fallback
+    display: str = ""  # optional X11/Wayland display override on the remote Linux desktop
+
+    @property
+    def effective_remote_ssh_host(self) -> str:
+        host = self.remote_ssh_host.strip()
+        if host:
+            return host
+        return os.environ.get("ORCHARD_CLIPBOARD_SSH_HOST", "").strip()
 
 
 @dataclass(frozen=True)
@@ -587,6 +595,7 @@ def load_config(
     clip_raw = raw.get("clipboard", {})
     clipboard = ClipboardConfig(
         remote_ssh_host=str(clip_raw.get("remote_ssh_host", "")).strip(),
+        display=str(clip_raw.get("display", "")).strip(),
     )
 
     return OrchardConfig(
